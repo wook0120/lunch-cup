@@ -1,0 +1,72 @@
+name: Gemini AI Menu Update from Issue
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  update-menu:
+    # Only run if issue title starts with [메뉴], [식당], [수정], [추가] or has label
+    if: contains(github.event.issue.title, '[메뉴]') || contains(github.event.issue.title, '[식당]') || contains(github.event.issue.title, '[수정]') || contains(github.event.issue.title, '[추가]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run Gemini Issue Processor
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          npx tsx scripts/handle-issue.ts
+
+      - name: Check code build & type safety
+        run: |
+          npm ci
+          npm run build
+
+      - name: Commit and push changes
+        run: |
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git add src/data/menus.ts
+          if git diff --staged --quiet; then
+            echo "No changes detected."
+          else
+            git commit -m "feat(menu): Gemini AI 반영 (Issue #${{ github.event.issue.number }})"
+            git push origin main
+          fi
+
+      - name: Comment on issue and close
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const summaryPath = path.join(process.cwd(), 'ai_summary.txt');
+            let body = '🤖 Gemini AI가 작업을 완료했습니다.';
+            if (fs.existsSync(summaryPath)) {
+              body = fs.readFileSync(summaryPath, 'utf8');
+            }
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: body
+            });
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              state: 'closed'
+            });
