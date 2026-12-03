@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -34,16 +36,28 @@ jobs:
           npm run build
 
       - name: Commit and push changes
+        id: git-commit
         run: |
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git add src/data/menus.ts
           if git diff --staged --quiet; then
             echo "No changes detected."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
           else
             git commit -m "feat(menu): Gemini AI 반영 (Issue #${{ github.event.issue.number }})"
             git push origin main
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Deploy to Firebase Hosting
+        if: steps.git-commit.outputs.pushed == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GWACHEON_LUNCH_B1EEE }}
+          channelId: live
+          projectId: gwacheon-lunch-b1eee
 
       - name: Comment on issue and close
         uses: actions/github-script@v7

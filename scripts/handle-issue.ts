@@ -54,24 +54,23 @@ Your job is to update 'src/data/menus.ts' based on the user's GitHub Issue reque
 Requirements:
 1. You MUST read the user's issue request and the current 'src/data/menus.ts' code.
 2. If the user wants to add, modify, delete, or update restaurants or menus:
-   - Ensure you follow the MenuItem type definition in menus.ts:
+   - Ensure you follow the exact MenuItem type definition from 'src/types/index.ts':
+     export type FoodCategory = 'all' | 'korean' | 'japanese' | 'chinese' | 'western' | 'diet' | 'asian';
      export interface MenuItem {
        id: string;
        name: string;
-       category: string;
-       tags: string[];
-       isSpicy?: boolean;
-       building: string;
-       floor: string;
-       description: string;
-       isGwacheonTori?: boolean;
-       distance?: string;
-       naverMapUrl?: string;
-       kakaoMapUrl?: string;
+       category: FoodCategory; // Never use 'all' for an item; pick one of korean, japanese, chinese, western, diet, asian
+       emoji: string;
+       tagline: string;
+       image: string; // Reuse a suitable image URL from existing items in menus.ts or a valid Wikimedia/Unsplash URL
+       location?: string; // e.g. "디테크타워 1층", "스마트케이 A동", "스마트케이 B동", "상상자이타워", "갈현동"
+       calories?: string;
+       temperature?: 'hot' | 'cold' | 'warm';
+       isGwacheonTori?: boolean; // 과천토리(과천지역화폐) 가맹점 여부
      }
-   - Generate unique id strings (e.g. english transliteration or slug).
-   - Maintain the category, valid buildings (디테크타워, 스마트케이 A동/B동, 갈현동, 등), and tags.
-   - If user mentions "과천토리" or "지역화폐", set isGwacheonTori: true.
+   - Generate unique id strings starting with 'store-' (e.g. 'store-subway').
+   - Match the formatting and style of existing entries in 'src/data/menus.ts'.
+   - If user mentions "과천토리" or "지역화폐", set isGwacheonTori: true (default to true if unsure, false if explicitly stated not accepted).
 3. Return ONLY a valid JSON object in the following format (no markdown backticks, no extra text):
 {
   "updatedCode": "<FULL_UPDATED_TYPESCRIPT_FILE_CONTENT>",
