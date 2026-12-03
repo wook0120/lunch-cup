@@ -1,6 +1,7 @@
 {
   "projects": {
-    "staging": "gwacheon-lunch-b1eee"
+    "staging": "gwacheon-lunch-b1eee",
+    "default": "gwacheon-lunch-b1eee"
   },
   "targets": {},
   "etags": {}

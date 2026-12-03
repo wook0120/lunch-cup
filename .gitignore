@@ -12,6 +12,8 @@ dist
 dist-ssr
 *.local
 .firebase
+.agents/
+skills-lock.json
 
 # Editor directories and files
 .vscode/*
