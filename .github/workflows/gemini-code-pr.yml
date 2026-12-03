@@ -1,0 +1,136 @@
+name: Gemini AI Code PR & Preview from Issue
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  code-pr:
+    if: ${{ contains(github.event.issue.title, '[기능]') || contains(github.event.issue.title, '[코드]') || contains(github.event.issue.title, '[개발]') || contains(github.event.issue.title, '[UI]') || contains(github.event.issue.title, '[개선]') || contains(github.event.issue.title, '[버그]') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      checks: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run Gemini Code Issue Processor
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          npx tsx scripts/handle-code-issue.ts
+
+      - name: Check code build & type safety
+        run: |
+          npm ci
+          npm run build
+
+      - name: Create branch and push changes
+        id: git-push
+        run: |
+          BRANCH="ai/issue-${{ github.event.issue.number }}"
+          git checkout -b "$BRANCH"
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git add src/ index.html
+          if git diff --staged --quiet; then
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "feat: Gemini AI 코드 반영 (Issue #${{ github.event.issue.number }})"
+            git push -f origin "$BRANCH"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy Firebase Preview Channel
+        id: preview
+        if: steps.git-push.outputs.pushed == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GWACHEON_LUNCH_B1EEE }}
+          channelId: pr-${{ github.event.issue.number }}
+          expires: 7d
+          projectId: gwacheon-lunch-b1eee
+
+      - name: Create Pull Request and comment on Issue
+        if: steps.git-push.outputs.pushed == 'true'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            let prTitle = `feat: Issue #${context.issue.number} 반영`;
+            let summary = '요청하신 코드 변경사항을 반영했습니다.';
+            const metaPath = path.join(process.cwd(), 'pr_meta.json');
+            if (fs.existsSync(metaPath)) {
+              const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+              if (meta.prTitle) prTitle = meta.prTitle;
+              if (meta.summary) summary = meta.summary;
+            }
+            const branch = '${{ steps.git-push.outputs.branch }}';
+            const previewUrl = '${{ steps.preview.outputs.details_url }}';
+
+            const prBody = [
+              `Closes #${context.issue.number}`,
+              '',
+              `### 🤖 Gemini AI 변경 요약`,
+              summary,
+              '',
+              previewUrl ? `### 👀 미리보기 (Preview URL)\n${previewUrl}` : '',
+              '',
+              `> 미리보기에서 정상 동작을 확인한 뒤 **Merge pull request**를 누르면 실서비스에 자동 배포됩니다.`
+            ].filter(Boolean).join('\n');
+
+            const pr = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: prTitle,
+              head: branch,
+              base: 'main',
+              body: prBody
+            });
+
+            const issueComment = [
+              `🤖 **Gemini AI가 기능 수정 PR과 미리보기를 생성했습니다!**`,
+              '',
+              summary,
+              '',
+              previewUrl ? `👀 **미리보기 테스트**: ${previewUrl}` : '',
+              `🔀 **PR 확인 및 반영(Merge)**: ${pr.data.html_url}`,
+              '',
+              `*미리보기에서 확인 후 위 PR 페이지에서 **Merge pull request**를 누르시면 실서비스(\`main\`)에 반영됩니다.*`
+            ].filter(Boolean).join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: issueComment
+            });
+
+      - name: Comment on failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: '❌ **Gemini AI 코드 수정 또는 빌드 검증에 실패했습니다.**\n\n이슈 내용을 조금 더 구체적으로 적어서 다시 시도하거나, GitHub Actions 로그를 확인해 주세요.'
+            });

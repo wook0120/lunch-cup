@@ -6,7 +6,8 @@ on:
 
 jobs:
   update-menu:
-    # issue opened triggers Gemini update
+    # Run direct-to-main updater for menu/store issues (not feature/code PR issues)
+    if: ${{ !(contains(github.event.issue.title, '[기능]') || contains(github.event.issue.title, '[코드]') || contains(github.event.issue.title, '[개발]') || contains(github.event.issue.title, '[UI]') || contains(github.event.issue.title, '[개선]') || contains(github.event.issue.title, '[버그]')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
