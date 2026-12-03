@@ -6,8 +6,7 @@ on:
 
 jobs:
   update-menu:
-    # Only run if issue title starts with [메뉴], [식당], [수정], [추가] or has label
-    if: contains(github.event.issue.title, '[메뉴]') || contains(github.event.issue.title, '[식당]') || contains(github.event.issue.title, '[수정]') || contains(github.event.issue.title, '[추가]')
+    # issue opened triggers Gemini update
     runs-on: ubuntu-latest
     permissions:
       contents: write
