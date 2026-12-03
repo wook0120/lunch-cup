@@ -100,30 +100,17 @@ export const getMenusFromFirestore = async (): Promise<MenuItem[]> => {
       fetched.push(updated);
     }
 
-    // Seed newly added default stores (store-frankburger, store-manchun, store-samgyetang, store-banposix) if not yet present in Firestore
-    const newDefaultStores: Array<{ id: string; keyword: string; storageKey: string }> = [
-      { id: 'store-frankburger', keyword: '프랭크버거', storageKey: 'seeded_store_frankburger' },
-      { id: 'store-manchun', keyword: '만춘', storageKey: 'seeded_store_manchun' },
-      { id: 'store-samgyetang', keyword: '정통삼계탕', storageKey: 'seeded_store_samgyetang' },
-      { id: 'store-banposix', keyword: '반포식스', storageKey: 'seeded_store_banposix' },
-      { id: 'store-megazone', keyword: '메가존', storageKey: 'seeded_store_megazone' },
-      { id: 'store-soneuison', keyword: '손의손', storageKey: 'seeded_store_soneuison' },
-    ];
-
-    for (const storeSpec of newDefaultStores) {
+    // Check any INITIAL_MENUS that are not yet in Firestore, and automatically seed them!
+    for (const defaultItem of INITIAL_MENUS) {
       const exists = fetched.some(
-        (m) => m.id === storeSpec.id || m.name.replace(/\s+/g, '').includes(storeSpec.keyword)
+        (m) =>
+          m.id === defaultItem.id ||
+          m.name.replace(/\s+/g, '') === defaultItem.name.replace(/\s+/g, '') ||
+          (defaultItem.id.startsWith('store-') && m.name.includes(defaultItem.name.split('-')[0].trim()))
       );
-      const defaultItem = initialMap.get(storeSpec.id);
-      if (
-        !exists &&
-        defaultItem &&
-        typeof window !== 'undefined' &&
-        !window.localStorage.getItem(storeSpec.storageKey)
-      ) {
+      if (!exists) {
         docsToBackfill.push(defaultItem);
         fetched.push(defaultItem);
-        window.localStorage.setItem(storeSpec.storageKey, '1');
       }
     }
 
