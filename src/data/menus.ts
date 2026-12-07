@@ -183,18 +183,7 @@ export const INITIAL_MENUS: MenuItem[] = [
     isGwacheonTori: true,
   },
 
-  // 🍽️ 4. 양식 & 경양식 (돈까스 · 버거 · 뷔페)
-  {
-    id: 'store-ashley-queens',
-    name: '애슐리퀸즈 - 프리미엄 뷔페 & 양식',
-    category: 'western',
-    emoji: '🍽️',
-    location: '디테크타워 1층',
-    tagline: '다양한 양식과 즉석 요리를 즐길 수 있는 프리미엄 뷔페 레스토랑',
-    image: 'https://upload.wikimedia.org/wikipedia/commons/0/0b/RedDot_Burger.jpg',
-    temperature: 'hot',
-    isGwacheonTori: true,
-  },
+  // 🍽️ 4. 양식 & 경양식 (돈까스 · 버거)
   {
     id: 'store-smartgyeongyang',
     name: '스마트경양식 - 옛날 왕돈까스 & 모닝스프',

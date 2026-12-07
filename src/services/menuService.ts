@@ -23,8 +23,14 @@ export const getMenusFromFirestore = async (): Promise<MenuItem[]> => {
     const fetched: MenuItem[] = [];
 
     for (const data of rawDocs) {
-      // If both 'store-jecheol' and a manually added duplicate of '제철식탁' exist, remove the duplicate
+      // Remove test store 'store-ashley-queens' if present in Firestore
       const normalizedName = data.name.replace(/\s+/g, '');
+      if (data.id === 'store-ashley-queens' || normalizedName.includes('애슐리퀸즈')) {
+        docsToDelete.push(data.id);
+        continue;
+      }
+
+      // If both 'store-jecheol' and a manually added duplicate of '제철식탁' exist, remove the duplicate
       if (
         hasCanonicalJecheol &&
         data.id !== 'store-jecheol' &&
