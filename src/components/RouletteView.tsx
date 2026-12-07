@@ -52,6 +52,7 @@ export const RouletteView: React.FC<RouletteViewProps> = ({
 
   // Auto-calculate recommendation on mount or when context changes
   useEffect(() => {
+    if (recorded) return;
     let isMounted = true;
     getGwacheonWeather().then((w) => {
       if (!isMounted) return;
@@ -68,7 +69,7 @@ export const RouletteView: React.FC<RouletteViewProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [menus, visits, toriMode]);
+  }, [menus, visits, toriMode, recorded]);
 
   const categoryFiltered =
     selectedCategory === 'all'
@@ -155,6 +156,32 @@ export const RouletteView: React.FC<RouletteViewProps> = ({
     const saved = await onRecordVisit(winner);
     setIsRecording(false);
     if (saved) setRecorded(true);
+  };
+
+  const isAutoConfirmed = Boolean(autoRec && recorded && winner?.id === autoRec.menu.id);
+
+  const handleConfirmAutoRec = async () => {
+    if (!autoRec || isSpinning || isRecording || isAutoConfirmed) return;
+    const picked = autoRec.menu;
+    setCurrentItem(picked);
+    onWinnerChange(picked);
+    setIsRecording(true);
+    const saved = await onRecordVisit(picked);
+    setIsRecording(false);
+    if (saved) {
+      setRecorded(true);
+      if (soundEnabled) playWinnerFanfare();
+      try {
+        confetti({
+          particleCount: 65,
+          spread: 80,
+          origin: { y: 0.5 },
+          colors: ['#FF5A1F', '#FF9F1C', '#FF4500', '#10B981'],
+        });
+      } catch {
+        // ignore
+      }
+    }
   };
 
   // Filter out categories that have 0 menus (e.g. if salad was deleted)
@@ -263,11 +290,25 @@ export const RouletteView: React.FC<RouletteViewProps> = ({
             <div className="flex flex-row md:flex-col gap-2 shrink-0 justify-end">
               <button
                 type="button"
-                onClick={() => handleSelectFromGrid(autoRec.menu)}
-                className="flex-1 md:flex-none px-4 py-2.5 rounded-xl original-orange-btn text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 shadow-md hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
+                onClick={handleConfirmAutoRec}
+                disabled={isSpinning || isRecording || isAutoConfirmed}
+                className={`flex-1 md:flex-none px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer ${
+                  isAutoConfirmed
+                    ? 'bg-[#06281E] text-[#34D399] border border-[#10B981]/50'
+                    : 'original-orange-btn hover:scale-[1.02] active:scale-95 disabled:opacity-60'
+                }`}
               >
-                <ThumbsUp className="w-4 h-4" />
-                <span>오늘 점심 확정</span>
+                {isAutoConfirmed ? (
+                  <>
+                    <Check className="w-4 h-4 text-[#34D399]" />
+                    <span>오늘 점심 확정됨!</span>
+                  </>
+                ) : (
+                  <>
+                    <ThumbsUp className="w-4 h-4" />
+                    <span>{isRecording ? '저장 중...' : '오늘 점심 확정'}</span>
+                  </>
+                )}
               </button>
 
               <button
