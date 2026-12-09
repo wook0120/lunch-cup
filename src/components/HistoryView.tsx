@@ -55,6 +55,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [memo, setMemo] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [pendingSaved, setPendingSaved] = useState(false);
+  const [pendingDuplicateConfirm, setPendingDuplicateConfirm] = useState<{
+    record: VisitRecord;
+    message: string;
+  } | null>(null);
+  const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
 
   const categories = (Object.keys(CATEGORY_LABELS) as FoodCategory[]).filter(
     (c) => c !== 'all'
@@ -118,6 +123,26 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     [dateVisitCounts]
   );
 
+  const commitManualVisit = async (record: VisitRecord) => {
+    setIsSaving(true);
+    try {
+      await saveVisitToFirestore(record);
+      onAddVisit(record);
+      setCustomStoreName('');
+      setCustomLocation('');
+      setMemo('');
+      setPendingDuplicateConfirm(null);
+      setSaveSuccessMessage(`'${record.storeName}' 방문 실적이 저장되었습니다!`);
+      setTimeout(() => {
+        setSaveSuccessMessage((prev) =>
+          prev === `'${record.storeName}' 방문 실적이 저장되었습니다!` ? null : prev
+        );
+      }, 3500);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleSaveManualVisit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
@@ -144,20 +169,42 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       };
     }
 
-    const shouldSave = confirmDuplicateBeforeSave(visits, {
-      visitDate: newRecord.visitDate,
-      storeId: newRecord.storeId,
-      storeName: newRecord.storeName,
-    });
-    if (!shouldSave) return;
+    const dup = checkDuplicateVisit(
+      visits,
+      {
+        visitDate: newRecord.visitDate,
+        storeId: newRecord.storeId,
+        storeName: newRecord.storeName,
+      },
+      7
+    );
 
-    setIsSaving(true);
-    await saveVisitToFirestore(newRecord);
-    onAddVisit(newRecord);
-    setCustomStoreName('');
-    setCustomLocation('');
-    setMemo('');
-    setIsSaving(false);
+    if (dup.sameDaySameStore.length > 0) {
+      setPendingDuplicateConfirm({
+        record: newRecord,
+        message: `선택하신 날짜(${newRecord.visitDate})에 이미 '${dup.sameDaySameStore[0].storeName}' 방문 기록이 있습니다. 중복으로 한 번 더 저장하시겠습니까?`,
+      });
+      return;
+    }
+
+    if (dup.sameDayOtherStores.length > 0) {
+      const existingNames = dup.sameDayOtherStores.map((v) => `'${v.storeName}'`).join(', ');
+      setPendingDuplicateConfirm({
+        record: newRecord,
+        message: `선택하신 날짜(${newRecord.visitDate})에는 이미 ${existingNames} 방문 기록이 있습니다. 같은 날에 '${newRecord.storeName}' 기록을 추가로 저장하시겠습니까?`,
+      });
+      return;
+    }
+
+    if (dup.recentSameStore.length > 0) {
+      setPendingDuplicateConfirm({
+        record: newRecord,
+        message: `'${newRecord.storeName}'은(는) 최근 [${dup.recentSameStore[0].visitDate}]에 방문한 이력이 있습니다. 그래도 [${newRecord.visitDate}] 방문 기록으로 저장하시겠습니까?`,
+      });
+      return;
+    }
+
+    await commitManualVisit(newRecord);
   };
 
   const handleDelete = async (id: string, storeName: string, date: string) => {
@@ -538,6 +585,40 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               <span>{isSaving ? '저장 중...' : '방문 실적 저장'}</span>
             </button>
           </div>
+
+          {pendingDuplicateConfirm && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#2B2111] border border-[#FBBF24]/50 text-xs">
+              <div className="flex items-start gap-2 text-[#FBBF24]">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="font-bold leading-relaxed">{pendingDuplicateConfirm.message}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                <button
+                  type="button"
+                  onClick={() => setPendingDuplicateConfirm(null)}
+                  disabled={isSaving}
+                  className="px-3 py-1.5 rounded-lg bg-[#1A1A1F] hover:bg-[#27272A] text-[#A1A1AA] font-bold border border-[#3F3F46] cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  onClick={() => commitManualVisit(pendingDuplicateConfirm.record)}
+                  disabled={isSaving}
+                  className="px-3.5 py-1.5 rounded-lg original-orange-btn font-extrabold cursor-pointer"
+                >
+                  {isSaving ? '저장 중...' : '그래도 저장'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {saveSuccessMessage && (
+            <div className="flex items-center gap-2 p-3 rounded-2xl bg-[#06281E] border border-[#10B981]/50 text-[#34D399] text-xs font-extrabold">
+              <Check className="w-4 h-4 shrink-0" />
+              <span>{saveSuccessMessage}</span>
+            </div>
+          )}
         </form>
       </div>
 
