@@ -218,19 +218,6 @@ export const INITIAL_MENUS: MenuItem[] = [
     isGwacheonTori: true,
   },
 
-  // 🥗 5. 포케 & 샐러드 (지정타 & 디테크타워)
-  {
-    id: 'store-823poke',
-    name: '823포케&타르트 - 생연어 포케 & 에그타르트',
-    category: 'diet',
-    emoji: '🥗',
-    location: '디테크타워 A동 1층',
-    tagline: '디테크타워 A동 122호! 푸짐한 샐러드 포케와 갓 구운 바삭 에그타르트',
-    image: 'https://upload.wikimedia.org/wikipedia/commons/9/94/Salad_platter.jpg',
-    temperature: 'cold',
-    isGwacheonTori: true,
-  },
-
   // 🥢 6. 아시안 (프리즘스퀘어)
   {
     id: 'store-banposix',

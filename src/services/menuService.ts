@@ -29,7 +29,9 @@ export const getMenusFromFirestore = async (): Promise<MenuItem[]> => {
         data.id === 'store-ashley-queens' ||
         normalizedName.includes('애슐리퀸즈') ||
         data.id === 'store-slowcali' ||
-        normalizedName.includes('슬로우캘리')
+        normalizedName.includes('슬로우캘리') ||
+        data.id === 'store-823poke' ||
+        normalizedName.includes('823포케')
       ) {
         docsToDelete.push(data.id);
         continue;
