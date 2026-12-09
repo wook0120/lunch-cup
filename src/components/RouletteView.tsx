@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import type { MenuItem, FoodCategory, VisitRecord, ToriFilterMode } from '../types';
 import { CATEGORY_LABELS } from '../data/menus';
 import { playTick, playWinnerFanfare } from '../utils/sound';
@@ -49,6 +49,7 @@ export const RouletteView: React.FC<RouletteViewProps> = ({
   // Weather & AI 11:10 Auto-recommendation states
   const [weather, setWeather] = useState<GwacheonWeather | null>(null);
   const [autoRec, setAutoRec] = useState<AutoRecommendationResult | null>(null);
+  const spotlightRef = useRef<HTMLDivElement>(null);
 
   // Auto-calculate recommendation on mount or when context changes
   useEffect(() => {
@@ -313,7 +314,10 @@ export const RouletteView: React.FC<RouletteViewProps> = ({
 
               <button
                 type="button"
-                onClick={handleSpin}
+                onClick={() => {
+                  spotlightRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  handleSpin();
+                }}
                 disabled={isSpinning}
                 className="flex-1 md:flex-none px-4 py-2.5 rounded-xl bg-[#27272A] hover:bg-[#3F3F46] text-[#FAFAFA] text-xs sm:text-sm font-extrabold border border-white/10 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
               >
@@ -436,7 +440,7 @@ export const RouletteView: React.FC<RouletteViewProps> = ({
       {/* Main Split Dashboard: Left Spotlight Slot Machine + Right Live Photo Showcase */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN: Roulette Spotlight Card */}
-        <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-4">
+        <div ref={spotlightRef} className="lg:col-span-5 lg:sticky lg:top-24 space-y-4">
           {currentItem && (
             <div
               className={`rounded-3xl p-5 sm:p-6 transition-all duration-300 ${
