@@ -220,17 +220,6 @@ export const INITIAL_MENUS: MenuItem[] = [
 
   // 🥗 5. 포케 & 샐러드 (지정타 & 디테크타워)
   {
-    id: 'store-slowcali',
-    name: '슬로우캘리 - 클래식 연어 포케 & 부채살',
-    category: 'diet',
-    emoji: '🥑',
-    location: '지정타 상가',
-    tagline: '특제 스리라차 마요 소스에 신선한 생연어와 현미밥의 깔끔한 조화',
-    image: 'https://upload.wikimedia.org/wikipedia/commons/3/3f/Ahi_tuna_Poke.jpeg',
-    temperature: 'cold',
-    isGwacheonTori: true,
-  },
-  {
     id: 'store-823poke',
     name: '823포케&타르트 - 생연어 포케 & 에그타르트',
     category: 'diet',

@@ -23,9 +23,14 @@ export const getMenusFromFirestore = async (): Promise<MenuItem[]> => {
     const fetched: MenuItem[] = [];
 
     for (const data of rawDocs) {
-      // Remove test store 'store-ashley-queens' if present in Firestore
+      // Remove deprecated/test stores if present in Firestore
       const normalizedName = data.name.replace(/\s+/g, '');
-      if (data.id === 'store-ashley-queens' || normalizedName.includes('애슐리퀸즈')) {
+      if (
+        data.id === 'store-ashley-queens' ||
+        normalizedName.includes('애슐리퀸즈') ||
+        data.id === 'store-slowcali' ||
+        normalizedName.includes('슬로우캘리')
+      ) {
         docsToDelete.push(data.id);
         continue;
       }
