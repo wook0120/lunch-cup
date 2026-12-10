@@ -124,6 +124,17 @@ export const INITIAL_MENUS: MenuItem[] = [
     isGwacheonTori: false,
   },
   {
+    id: 'store-kotiti',
+    name: '코티티 지하 구내식당 - 오늘의 백반 & 특식',
+    category: 'korean',
+    emoji: '🍱',
+    location: '코티티시험연구원 B1층',
+    tagline: '매일 달라지는 한식·일품 메뉴와 든든한 가성비 구내식당',
+    image: 'https://upload.wikimedia.org/wikipedia/commons/9/96/University_Cafeteria_Lunch_in_Korea.jpg',
+    temperature: 'warm',
+    isGwacheonTori: false,
+  },
+  {
     id: 'store-soneuison',
     name: '손의손 - 직화 쭈꾸미볶음 & 비빔밥',
     category: 'korean',
