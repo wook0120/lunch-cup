@@ -194,7 +194,18 @@ export const INITIAL_MENUS: MenuItem[] = [
     isGwacheonTori: true,
   },
 
-  // 🍽️ 4. 양식 & 경양식 (돈까스 · 버거)
+  // 🍽️ 4. 양식 & 경양식 (돈까스 · 버거 · 파스타)
+  {
+    id: 'store-theho',
+    name: '레스토랑 더호 - 떡볶이 파스타 & 화덕피자',
+    category: 'western',
+    emoji: '🍝',
+    location: '갈현동 가일로 19 (1층)',
+    tagline: '30년 경력 셰프의 과천시 맛집 수상작 떡볶이 파스타와 잠봉루꼴라 화덕피자',
+    image: 'https://images.unsplash.com/photo-1621996346565-e3d5f11b7e6b?auto=format&fit=crop&w=800&q=80',
+    temperature: 'hot',
+    isGwacheonTori: true,
+  },
   {
     id: 'store-smartgyeongyang',
     name: '스마트경양식 - 옛날 왕돈까스 & 모닝스프',
