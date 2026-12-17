@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import type { User } from 'firebase/auth';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
 import { auth, googleProvider } from './lib/firebase';
 import type { FoodCategory, TournamentRound, MenuItem, MatchHistory, VisitRecord, VisitSource, ToriFilterMode } from './types';
 import { INITIAL_MENUS } from './data/menus';
@@ -38,6 +38,9 @@ export function App() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    getRedirectResult(auth).catch((error) => {
+      console.error('Google redirect sign-in failed:', error);
+    });
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -71,9 +74,35 @@ export function App() {
   const handleLogin = useCallback(async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (error) {
-      console.error('Google sign-in failed:', error);
-      alert('Google 로그인 중 오류가 발생했습니다. 팝업 차단이 되어 있다면 해제 후 다시 시도해 주세요.');
+    } catch (error: unknown) {
+      const authError = error as { code?: string; message?: string };
+      console.error('Google sign-in failed:', authError);
+
+      if (
+        authError?.code === 'auth/popup-blocked' ||
+        authError?.code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+
+      if (authError?.code === 'auth/operation-not-allowed') {
+        alert(
+          'Firebase 콘솔에서 Google 로그인이 아직 활성화되지 않았습니다.\n(Authentication → Sign-in method → Google 사용 설정을 켜주세요)'
+        );
+        return;
+      }
+
+      if (authError?.code === 'auth/unauthorized-domain') {
+        alert(
+          `허용되지 않은 도메인입니다 (${window.location.hostname}).\nFirebase 콘솔 Authentication → Settings → 승인된 도메인에 추가해 주세요.`
+        );
+        return;
+      }
+
+      alert(
+        `Google 로그인 오류 (${authError?.code || 'unknown'}): ${authError?.message || '팝업 차단 해제 후 다시 시도해 주세요.'}`
+      );
     }
   }, []);
 
