@@ -105,10 +105,19 @@ export const migrateLegacyVisitsToUser = async (
   const toMigrate: VisitRecord[] = [];
 
   legacySnap.docs.forEach((d) => {
-    const data = d.data() as VisitRecord;
-    if (!existingIds.has(data.id)) {
+    const data = d.data() as Partial<VisitRecord>;
+    const id = data.id || d.id;
+    if (!existingIds.has(id)) {
+      const normalized: VisitRecord = {
+        ...data,
+        id,
+        visitDate: data.visitDate || getTodayDateString(),
+        storeName: data.storeName || '기록된 식당',
+        createdAt: typeof data.createdAt === 'number' ? data.createdAt : Date.now(),
+        source: data.source || 'manual',
+      };
       const cleanRecord = Object.fromEntries(
-        Object.entries(data).filter(([, v]) => v !== undefined)
+        Object.entries(normalized).filter(([, v]) => v !== undefined)
       ) as VisitRecord;
       toMigrate.push(cleanRecord);
     }

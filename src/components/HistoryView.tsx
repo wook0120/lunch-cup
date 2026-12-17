@@ -321,6 +321,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               try {
                 const count = await onMigrateLegacyVisits();
                 setSaveSuccessMessage(`기존 방문 실적 ${count}건을 내 계정으로 성공적으로 가져왔습니다!`);
+              } catch (err) {
+                console.error('Migration failed:', err);
+                alert('기존 실적 가져오기 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
               } finally {
                 setIsMigrating(false);
               }
