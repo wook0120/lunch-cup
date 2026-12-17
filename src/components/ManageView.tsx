@@ -130,9 +130,11 @@ export const ManageView: React.FC<ManageViewProps> = ({
 
   const handleAdd = () => {
     if (!user) {
-      if (window.confirm('식당을 수기로 추가하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
-        onLogin();
-      }
+      onLogin();
+      return;
+    }
+    if (isAdding) {
+      handleCancel();
       return;
     }
     setViewTab('my');
@@ -387,15 +389,27 @@ export const ManageView: React.FC<ManageViewProps> = ({
             <ExternalLink className="w-3 h-3 opacity-70" />
           </a>
           <button
+            type="button"
             onClick={handleAdd}
             className="flex items-center gap-1.5 px-4 py-2 original-orange-btn rounded-full text-xs sm:text-sm font-extrabold cursor-pointer"
-            disabled={editingId !== null}
+            disabled={editingId !== null && !isAdding}
           >
-            <Plus className="w-4 h-4" />
-            <span>추가하기</span>
+            {isAdding ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            <span>{isAdding ? '입력 닫기' : '추가하기'}</span>
           </button>
         </div>
       </div>
+
+      {isAdding && (
+        <EditRow
+          form={editForm}
+          setForm={setEditForm}
+          categories={categories}
+          onSave={handleSave}
+          onCancel={handleCancel}
+          isSaving={isSaving}
+        />
+      )}
 
       {/* 필터링 & 정렬 컨트롤 영역 */}
       <div className="bg-[#1A1A1F]/70 border border-[#27272A] rounded-2xl p-4 space-y-3">
@@ -520,17 +534,6 @@ export const ManageView: React.FC<ManageViewProps> = ({
       </div>
 
       <div className="space-y-2.5">
-        {isAdding && (
-          <EditRow
-            form={editForm}
-            setForm={setEditForm}
-            categories={categories}
-            onSave={handleSave}
-            onCancel={handleCancel}
-            isSaving={isSaving}
-          />
-        )}
-
         {filteredAndSortedMenus.length === 0 ? (
           <div className="text-center py-12 bg-[#1A1A1F]/60 rounded-2xl border border-[#27272A] space-y-3">
             <p className="text-sm font-bold text-[#FAFAFA]">조건에 맞는 음식점이 없습니다.</p>
