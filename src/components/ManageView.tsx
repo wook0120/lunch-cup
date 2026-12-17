@@ -1,8 +1,15 @@
 import React, { useState, useMemo } from 'react';
-import { Pencil, Trash2, Plus, X, Save, CreditCard, ExternalLink, Search, ArrowUpDown, RotateCcw } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { Pencil, Trash2, Plus, X, Save, CreditCard, ExternalLink, Search, ArrowUpDown, RotateCcw, Check, ListChecks, LogIn } from 'lucide-react';
 import type { MenuItem, FoodCategory } from '../types';
-import { CATEGORY_LABELS } from '../data/menus';
-import { saveMenuToFirestore, deleteMenuFromFirestore } from '../services/menuService';
+import { CATEGORY_LABELS, INITIAL_MENUS } from '../data/menus';
+import {
+  saveMenuToFirestore,
+  deleteMenuFromFirestore,
+  toggleMasterMenuForUser,
+  setAllMasterMenusForUser,
+  getUserMenus,
+} from '../services/menuService';
 
 type ToriManageFilter = 'all' | 'tori' | 'non-tori';
 type ManageSortKey = 'name-asc' | 'name-desc' | 'category' | 'tori-first' | 'location';
@@ -10,9 +17,22 @@ type ManageSortKey = 'name-asc' | 'name-desc' | 'category' | 'tori-first' | 'loc
 interface ManageViewProps {
   menus: MenuItem[];
   onUpdateMenus: (menus: MenuItem[]) => void;
+  user: User | null;
+  onLogin: () => void;
+  excludedMasterIds: string[];
+  onUpdateExcludedIds: (ids: string[]) => void;
 }
 
-export const ManageView: React.FC<ManageViewProps> = ({ menus, onUpdateMenus }) => {
+export const ManageView: React.FC<ManageViewProps> = ({
+  menus,
+  onUpdateMenus,
+  user,
+  onLogin,
+  excludedMasterIds,
+  onUpdateExcludedIds,
+}) => {
+  const [viewTab, setViewTab] = useState<'my' | 'master'>('my');
+  const [masterSearch, setMasterSearch] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<MenuItem>>({});
   const [isAdding, setIsAdding] = useState(false);
@@ -97,12 +117,25 @@ export const ManageView: React.FC<ManageViewProps> = ({ menus, onUpdateMenus }) 
   };
 
   const handleToggleTori = async (menu: MenuItem) => {
+    if (!user) {
+      if (window.confirm('나만의 식당 설정을 저장하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+        onLogin();
+      }
+      return;
+    }
     const updated: MenuItem = { ...menu, isGwacheonTori: !menu.isGwacheonTori };
     onUpdateMenus(menus.map(m => (m.id === menu.id ? updated : m)));
-    await saveMenuToFirestore(updated);
+    await saveMenuToFirestore(updated, user.uid);
   };
 
   const handleAdd = () => {
+    if (!user) {
+      if (window.confirm('식당을 수기로 추가하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+        onLogin();
+      }
+      return;
+    }
+    setViewTab('my');
     setEditingId('new');
     setEditForm({
       id: `store-${Date.now()}`,
@@ -119,11 +152,11 @@ export const ManageView: React.FC<ManageViewProps> = ({ menus, onUpdateMenus }) 
   };
 
   const handleSave = async () => {
-    if (!editForm.name || !editForm.id) return;
+    if (!editForm.name || !editForm.id || !user) return;
 
     setIsSaving(true);
     const itemToSave = editForm as MenuItem;
-    await saveMenuToFirestore(itemToSave);
+    await saveMenuToFirestore(itemToSave, user.uid);
 
     if (isAdding) {
       onUpdateMenus([...menus, itemToSave]);
@@ -137,14 +170,67 @@ export const ManageView: React.FC<ManageViewProps> = ({ menus, onUpdateMenus }) 
   };
 
   const handleDelete = async (id: string) => {
-    if (
-      window.confirm(
-        '음식점 마스터 목록에서 삭제하시겠습니까?\n(삭제하더라도 과거 방문 기록 및 실적은 별도로 보존됩니다.)'
-      )
-    ) {
-      await deleteMenuFromFirestore(id);
+    if (!user) {
+      if (window.confirm('내 식당 목록을 수정하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+        onLogin();
+      }
+      return;
+    }
+    const isMaster = INITIAL_MENUS.some((m) => m.id === id);
+    const confirmMsg = isMaster
+      ? '내 식당 목록에서 이 매장을 제외하시겠습니까?\n(언제든 [마스터 목록에서 선택] 탭에서 다시 추가할 수 있으며, 과거 방문 기록도 보존됩니다.)'
+      : '직접 추가한 이 식당을 내 목록에서 삭제하시겠습니까?\n(삭제하더라도 과거 방문 기록 및 실적은 별도로 보존됩니다.)';
+    if (window.confirm(confirmMsg)) {
+      const nextExcluded = await deleteMenuFromFirestore(id, user.uid, excludedMasterIds);
+      onUpdateExcludedIds(nextExcluded);
       onUpdateMenus(menus.filter(m => m.id !== id));
     }
+  };
+
+  const excludedSet = useMemo(() => new Set(excludedMasterIds), [excludedMasterIds]);
+
+  const filteredMasterCatalog = useMemo(() => {
+    const q = masterSearch.trim().toLowerCase();
+    return INITIAL_MENUS.filter((m) => {
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        (m.location || '').toLowerCase().includes(q) ||
+        (m.tagline || '').toLowerCase().includes(q)
+      );
+    }).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }, [masterSearch]);
+
+  const handleToggleMasterItem = async (masterItem: MenuItem) => {
+    if (!user) {
+      if (window.confirm('내 식당 선택을 저장하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+        onLogin();
+      }
+      return;
+    }
+    const currentlyIncluded = !excludedSet.has(masterItem.id);
+    const nextExcluded = await toggleMasterMenuForUser(
+      user.uid,
+      masterItem.id,
+      !currentlyIncluded,
+      excludedMasterIds
+    );
+    onUpdateExcludedIds(nextExcluded);
+    const { menus: refreshed } = await getUserMenus(user.uid);
+    onUpdateMenus(refreshed);
+  };
+
+  const handleSetAllMaster = async (includeAll: boolean) => {
+    if (!user) {
+      if (window.confirm('내 식당 선택을 저장하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+        onLogin();
+      }
+      return;
+    }
+    const nextExcluded = await setAllMasterMenusForUser(user.uid, includeAll);
+    onUpdateExcludedIds(nextExcluded);
+    const { menus: refreshed } = await getUserMenus(user.uid);
+    onUpdateMenus(refreshed);
   };
 
   const handleCancel = () => {
@@ -155,6 +241,125 @@ export const ManageView: React.FC<ManageViewProps> = ({ menus, onUpdateMenus }) 
 
   return (
     <div className="w-full max-w-6xl mx-auto original-card rounded-3xl p-5 sm:p-8 space-y-6 overflow-hidden animate-fadeIn">
+      {!user && (
+        <div className="rounded-2xl border border-[#FF5A1F]/40 bg-[#1C1412] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs sm:text-sm text-[#E4E4E7] font-bold">
+            🔐 Google 로그인을 하시면 마스터 목록에서 좋아하는 식당만 골라 담거나, 나만의 식당을 수기로 추가할 수 있습니다.
+          </p>
+          <button
+            type="button"
+            onClick={onLogin}
+            className="px-4 py-2 original-orange-btn rounded-xl text-xs font-extrabold flex items-center gap-1.5 shrink-0 self-start sm:self-center cursor-pointer"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>Google 로그인</span>
+          </button>
+        </div>
+      )}
+
+      {/* Mode Switcher Tabs: My Menus vs Master Catalog Picker */}
+      <div className="flex flex-wrap items-center gap-2 bg-[#09090B] p-1.5 rounded-2xl border border-[#27272A]">
+        <button
+          type="button"
+          onClick={() => setViewTab('my')}
+          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+            viewTab === 'my' ? 'original-orange-btn' : 'text-[#A1A1AA] hover:text-white'
+          }`}
+        >
+          🍽️ 내 식당 목록 ({menus.length}곳)
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewTab('master')}
+          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            viewTab === 'master' ? 'original-orange-btn' : 'text-[#A1A1AA] hover:text-white'
+          }`}
+        >
+          <ListChecks className="w-4 h-4" />
+          <span>마스터 목록에서 내 식당 선택 ({INITIAL_MENUS.length - excludedMasterIds.length}/{INITIAL_MENUS.length})</span>
+        </button>
+      </div>
+
+      {viewTab === 'master' ? (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#FAFAFA]">
+                마스터 식당에서 내 목록 골라 담기
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5">
+                원하는 식당만 체크하면 내 룰렛·월드컵·추천에 반영됩니다. (다른 직원에게는 영향을 주지 않습니다.)
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSetAllMaster(true)}
+                className="px-3 py-1.5 rounded-lg bg-[#1A1A1F] hover:bg-[#27272A] text-xs font-bold text-[#FAFAFA] border border-[#3F3F46] cursor-pointer"
+              >
+                전체 선택
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetAllMaster(false)}
+                className="px-3 py-1.5 rounded-lg bg-[#1A1A1F] hover:bg-[#27272A] text-xs font-bold text-[#A1A1AA] border border-[#3F3F46] cursor-pointer"
+              >
+                전체 해제
+              </button>
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={masterSearch}
+              onChange={(e) => setMasterSearch(e.target.value)}
+              placeholder="마스터 식당 이름, 위치, 메뉴 검색..."
+              className="w-full bg-[#09090B] border border-[#3F3F46] rounded-full pl-10 pr-8 py-2.5 text-xs sm:text-sm text-[#FAFAFA] placeholder-[#71717A] focus:outline-none focus:border-[#FF5A1F]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[60vh] overflow-y-auto pr-1">
+            {filteredMasterCatalog.map((item) => {
+              const isIncluded = !excludedSet.has(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleToggleMasterItem(item)}
+                  className={`text-left p-3.5 rounded-2xl border transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                    isIncluded
+                      ? 'bg-[#17171B] border-[#FF5A1F]/50 hover:border-[#FF5A1F]'
+                      : 'bg-[#0E0E11] border-[#27272A] opacity-60 hover:opacity-90'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-base">{item.emoji}</span>
+                      <span className="text-sm font-extrabold text-[#FAFAFA] truncate">{item.name}</span>
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-1 truncate">
+                      {item.location || CATEGORY_LABELS[item.category]?.label}
+                      {item.isGwacheonTori ? ' · 💳과천토리' : ''}
+                    </p>
+                  </div>
+                  <span
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border ${
+                      isIncluded
+                        ? 'bg-[#FF5A1F] border-[#FF5A1F] text-white'
+                        : 'bg-[#1A1A1F] border-[#3F3F46] text-transparent'
+                    }`}
+                  >
+                    <Check className="w-4 h-4" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#27272A] pb-4">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -418,6 +623,8 @@ export const ManageView: React.FC<ManageViewProps> = ({ menus, onUpdateMenus }) 
           ))
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

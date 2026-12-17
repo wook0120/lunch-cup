@@ -2,30 +2,49 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 1. 음식점 마스터 목록 컬렉션 (menus)
+    // 1. 공용 마스터 음식점 목록 컬렉션 (menus) - 읽기 전용(레거시 호환)
     match /menus/{menuId} {
       allow read: if true;
-      allow create, update: if request.resource.data.keys().hasAll(['id', 'name', 'category'])
-                            && request.resource.data.id is string
-                            && request.resource.data.name is string
-                            && request.resource.data.name.size() > 0
-                            && request.resource.data.name.size() <= 200;
-      allow delete: if true;
+      allow write: if false;
     }
 
-    // 2. 점심 방문 이력 컬렉션 (visits)
+    // 2. 기존 루트 방문 이력 컬렉션 (visits) - 로그인 후 마이그레이션 읽기 허용
     match /visits/{visitId} {
-      allow read: if true;
-      allow create, update: if request.resource.data.keys().hasAll(['id', 'visitDate', 'storeName', 'createdAt'])
-                            && request.resource.data.id is string
-                            && request.resource.data.visitDate is string
-                            && request.resource.data.storeName is string
-                            && request.resource.data.storeName.size() > 0
-                            && request.resource.data.storeName.size() <= 200;
-      allow delete: if true;
+      allow read: if request.auth != null;
+      allow write: if false;
     }
 
-    // 3. 그 외 정의되지 않은 모든 컬렉션/문서 접근 차단
+    // 3. 사용자별 개인 공간 (users/{userId})
+    match /users/{userId} {
+      match /menus/{menuId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId
+                              && (request.method == 'delete' || (
+                                request.resource.data.keys().hasAll(['id', 'name', 'category'])
+                                && request.resource.data.id is string
+                                && request.resource.data.name is string
+                                && request.resource.data.name.size() > 0
+                                && request.resource.data.name.size() <= 200
+                              ));
+      }
+
+      match /visits/{visitId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId
+                              && (request.method == 'delete' || (
+                                request.resource.data.keys().hasAll(['id', 'visitDate', 'storeName', 'createdAt'])
+                                && request.resource.data.id is string
+                                && request.resource.data.visitDate is string
+                                && request.resource.data.storeName is string
+                                && request.resource.data.storeName.size() > 0
+                                && request.resource.data.storeName.size() <= 200
+                              ));
+      }
+
+      match /settings/{settingId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    // 4. 그 외 정의되지 않은 모든 컬렉션/문서 접근 차단
     match /{document=**} {
       allow read, write: if false;
     }

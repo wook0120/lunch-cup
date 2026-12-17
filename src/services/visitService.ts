@@ -1,9 +1,10 @@
-import { collection, doc, getDocs, setDoc, deleteDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import type { VisitRecord, MenuItem, VisitSource } from '../types';
+import { getUserPreferences, saveUserPreferences } from './menuService';
 
-const VISITS_COLLECTION = 'visits';
-const LOCAL_STORAGE_KEY = 'lunch-cup-visits';
+const LEGACY_VISITS_COLLECTION = 'visits';
+const GUEST_STORAGE_KEY = 'lunch-cup-visits-guest';
 
 export const getTodayDateString = (): string => {
   const now = new Date();
@@ -22,46 +23,28 @@ const sortVisits = (visits: VisitRecord[]): VisitRecord[] => {
   });
 };
 
-export const getVisitsFromFirestore = async (): Promise<VisitRecord[]> => {
+export const getVisitsFromFirestore = async (uid?: string): Promise<VisitRecord[]> => {
+  if (!uid) {
+    try {
+      const cached = localStorage.getItem(GUEST_STORAGE_KEY);
+      if (cached) {
+        return sortVisits(JSON.parse(cached) as VisitRecord[]);
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
   try {
-    const snapshot = await getDocs(collection(db, VISITS_COLLECTION));
-    const records = snapshot.docs.map((d) => {
-      const data = d.data() as VisitRecord;
-      // Enrich manually added '제철식탁' visit record if it was saved with bare name or duplicate storeId
-      const normalizedStoreName = data.storeName.replace(/\s+/g, '');
-      if (normalizedStoreName.includes('제철식탁')) {
-        const enriched: VisitRecord = {
-          ...data,
-          storeId: 'store-jecheol',
-          storeName: '제철식탁 - 제철 한식 백반 & 생선구이 정식',
-          category: data.category || 'korean',
-          emoji: !data.emoji || data.emoji === '🍽️' ? '🍚' : data.emoji,
-          location: data.location || '지정타 상가',
-          isGwacheonTori: false,
-        };
-        if (
-          data.storeId !== 'store-jecheol' ||
-          data.storeName !== '제철식탁 - 제철 한식 백반 & 생선구이 정식' ||
-          !data.location ||
-          data.isGwacheonTori !== false
-        ) {
-          saveVisitToFirestore(enriched);
-        }
-        return enriched;
-      }
-      if (data.storeName.includes('고불짬뽕') && data.isGwacheonTori !== false) {
-        const enriched: VisitRecord = { ...data, isGwacheonTori: false };
-        saveVisitToFirestore(enriched);
-        return enriched;
-      }
-      return data;
-    });
+    const snapshot = await getDocs(collection(db, 'users', uid, 'visits'));
+    const records = snapshot.docs.map((d) => d.data() as VisitRecord);
     const sorted = sortVisits(records);
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(sorted));
+    localStorage.setItem(`lunch-cup-visits-${uid}`, JSON.stringify(sorted));
     return sorted;
   } catch (error) {
-    console.error('Error fetching visits from Firestore:', error);
-    const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+    console.error('Error fetching user visits from Firestore:', error);
+    const saved = localStorage.getItem(`lunch-cup-visits-${uid}`);
     if (saved) {
       try {
         return sortVisits(JSON.parse(saved));
@@ -73,25 +56,78 @@ export const getVisitsFromFirestore = async (): Promise<VisitRecord[]> => {
   }
 };
 
-export const saveVisitToFirestore = async (visit: VisitRecord): Promise<void> => {
+export const saveVisitToFirestore = async (visit: VisitRecord, uid?: string): Promise<void> => {
   // Remove undefined fields so Firestore setDoc does not complain
   const cleanRecord = Object.fromEntries(
     Object.entries(visit).filter(([, v]) => v !== undefined)
   ) as VisitRecord;
 
+  if (!uid) return;
+
   try {
-    await setDoc(doc(db, VISITS_COLLECTION, cleanRecord.id), cleanRecord);
+    await setDoc(doc(db, 'users', uid, 'visits', cleanRecord.id), cleanRecord);
   } catch (error) {
     console.error('Error saving visit to Firestore:', error);
   }
 };
 
-export const deleteVisitFromFirestore = async (id: string): Promise<void> => {
+export const deleteVisitFromFirestore = async (id: string, uid?: string): Promise<void> => {
+  if (!uid) return;
   try {
-    await deleteDoc(doc(db, VISITS_COLLECTION, id));
+    await deleteDoc(doc(db, 'users', uid, 'visits', id));
   } catch (error) {
     console.error('Error deleting visit from Firestore:', error);
   }
+};
+
+export const checkLegacyVisitsCount = async (uid: string): Promise<number> => {
+  try {
+    const prefs = await getUserPreferences(uid);
+    if (prefs.migratedLegacyVisits) return 0;
+
+    const legacySnap = await getDocs(collection(db, LEGACY_VISITS_COLLECTION));
+    return legacySnap.size;
+  } catch (error) {
+    console.error('Error checking legacy visits:', error);
+    return 0;
+  }
+};
+
+export const migrateLegacyVisitsToUser = async (
+  uid: string
+): Promise<{ migratedCount: number; visits: VisitRecord[] }> => {
+  const [legacySnap, existingSnap] = await Promise.all([
+    getDocs(collection(db, LEGACY_VISITS_COLLECTION)),
+    getDocs(collection(db, 'users', uid, 'visits')),
+  ]);
+
+  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  const toMigrate: VisitRecord[] = [];
+
+  legacySnap.docs.forEach((d) => {
+    const data = d.data() as VisitRecord;
+    if (!existingIds.has(data.id)) {
+      const cleanRecord = Object.fromEntries(
+        Object.entries(data).filter(([, v]) => v !== undefined)
+      ) as VisitRecord;
+      toMigrate.push(cleanRecord);
+    }
+  });
+
+  // Batch write in chunks of 400
+  for (let i = 0; i < toMigrate.length; i += 400) {
+    const chunk = toMigrate.slice(i, i + 400);
+    const batch = writeBatch(db);
+    chunk.forEach((rec) => {
+      batch.set(doc(db, 'users', uid, 'visits', rec.id), rec);
+    });
+    await batch.commit();
+  }
+
+  await saveUserPreferences(uid, { migratedLegacyVisits: true });
+
+  const updatedVisits = await getVisitsFromFirestore(uid);
+  return { migratedCount: toMigrate.length, visits: updatedVisits };
 };
 
 export const createVisitRecordFromMenu = (

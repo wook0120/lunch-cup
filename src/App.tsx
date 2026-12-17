@@ -1,4 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
+import type { User } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { auth, googleProvider } from './lib/firebase';
 import type { FoodCategory, TournamentRound, MenuItem, MatchHistory, VisitRecord, VisitSource, ToriFilterMode } from './types';
 import { INITIAL_MENUS } from './data/menus';
 import { Header } from './components/Header';
@@ -8,13 +11,15 @@ import { WinnerView } from './components/WinnerView';
 import { RouletteView } from './components/RouletteView';
 import { ManageView } from './components/ManageView';
 import { HistoryView } from './components/HistoryView';
-import { getMenusFromFirestore } from './services/menuService';
+import { getUserMenus } from './services/menuService';
 import {
   getVisitsFromFirestore,
   createVisitRecordFromMenu,
   saveVisitToFirestore,
   isVisitedWithinDays,
   confirmDuplicateBeforeSave,
+  checkLegacyVisitsCount,
+  migrateLegacyVisitsToUser,
 } from './services/visitService';
 import { playBattleSelect, playWinnerFanfare } from './utils/sound';
 import confetti from 'canvas-confetti';
@@ -24,19 +29,66 @@ export function App() {
   const [gameState, setGameState] = useState<'setup' | 'battle' | 'winner'>('setup');
   const [soundEnabled, setSoundEnabled] = useState(true);
 
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [menus, setMenus] = useState<MenuItem[]>(INITIAL_MENUS);
+  const [excludedMasterIds, setExcludedMasterIds] = useState<string[]>([]);
   const [visits, setVisits] = useState<VisitRecord[]>([]);
+  const [legacyVisitsCount, setLegacyVisitsCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([getMenusFromFirestore(), getVisitsFromFirestore()]).then(
-      ([fetchedMenus, fetchedVisits]) => {
-        setMenus(fetchedMenus);
-        setVisits(fetchedVisits);
-        setIsLoading(false);
-      }
-    );
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+    });
+    return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    let active = true;
+    setIsLoading(true);
+
+    Promise.all([
+      getUserMenus(user?.uid),
+      getVisitsFromFirestore(user?.uid),
+      user?.uid ? checkLegacyVisitsCount(user.uid) : Promise.resolve(0),
+    ]).then(([menuResult, fetchedVisits, legacyCount]) => {
+      if (!active) return;
+      setMenus(menuResult.menus);
+      setExcludedMasterIds(menuResult.excludedMasterIds);
+      setVisits(fetchedVisits);
+      setLegacyVisitsCount(legacyCount);
+      setIsLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [authReady, user?.uid]);
+
+  const handleLogin = useCallback(async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      console.error('Google sign-in failed:', error);
+      alert('Google 로그인 중 오류가 발생했습니다. 팝업 차단이 되어 있다면 해제 후 다시 시도해 주세요.');
+    }
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    if (!window.confirm('로그아웃 하시겠습니까?')) return;
+    await signOut(auth);
+  }, []);
+
+  const handleMigrateLegacyVisits = useCallback(async (): Promise<number> => {
+    if (!user?.uid) return 0;
+    const { migratedCount, visits: updatedVisits } = await migrateLegacyVisitsToUser(user.uid);
+    setVisits(updatedVisits);
+    setLegacyVisitsCount(0);
+    return migratedCount;
+  }, [user?.uid]);
 
   // Tournament states
   const [currentRound, setCurrentRound] = useState<number>(16);
@@ -58,27 +110,41 @@ export function App() {
     [menus]
   );
 
-  const handleAddVisit = useCallback((newVisit: VisitRecord) => {
-    setVisits((prev) => {
-      const updated = [newVisit, ...prev].sort((a, b) => {
-        if (a.visitDate !== b.visitDate) return b.visitDate.localeCompare(a.visitDate);
-        return b.createdAt - a.createdAt;
+  const handleAddVisit = useCallback(
+    (newVisit: VisitRecord) => {
+      const storageKey = user?.uid ? `lunch-cup-visits-${user.uid}` : 'lunch-cup-visits-guest';
+      setVisits((prev) => {
+        const updated = [newVisit, ...prev].sort((a, b) => {
+          if (a.visitDate !== b.visitDate) return b.visitDate.localeCompare(a.visitDate);
+          return b.createdAt - a.createdAt;
+        });
+        localStorage.setItem(storageKey, JSON.stringify(updated));
+        return updated;
       });
-      localStorage.setItem('lunch-cup-visits', JSON.stringify(updated));
-      return updated;
-    });
-  }, []);
+    },
+    [user?.uid]
+  );
 
-  const handleDeleteVisit = useCallback((id: string) => {
-    setVisits((prev) => {
-      const updated = prev.filter((v) => v.id !== id);
-      localStorage.setItem('lunch-cup-visits', JSON.stringify(updated));
-      return updated;
-    });
-  }, []);
+  const handleDeleteVisit = useCallback(
+    (id: string) => {
+      const storageKey = user?.uid ? `lunch-cup-visits-${user.uid}` : 'lunch-cup-visits-guest';
+      setVisits((prev) => {
+        const updated = prev.filter((v) => v.id !== id);
+        localStorage.setItem(storageKey, JSON.stringify(updated));
+        return updated;
+      });
+    },
+    [user?.uid]
+  );
 
   const handleRecordVisitFromMenu = useCallback(
     async (menu: MenuItem, source: VisitSource): Promise<boolean> => {
+      if (!user) {
+        if (window.confirm('나만의 방문 실적을 계정에 저장하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+          await handleLogin();
+        }
+        return false;
+      }
       const record = createVisitRecordFromMenu(menu, source);
       const shouldSave = confirmDuplicateBeforeSave(visits, {
         visitDate: record.visitDate,
@@ -86,11 +152,11 @@ export function App() {
         storeName: menu.name,
       });
       if (!shouldSave) return false;
-      await saveVisitToFirestore(record);
+      await saveVisitToFirestore(record, user.uid);
       handleAddVisit(record);
       return true;
     },
-    [visits, handleAddVisit]
+    [user, visits, handleAddVisit, handleLogin]
   );
 
   // Shuffle array helper
@@ -314,6 +380,9 @@ export function App() {
         onReset={handleReset}
         soundEnabled={soundEnabled}
         onToggleSound={() => setSoundEnabled((prev) => !prev)}
+        user={user}
+        onLogin={handleLogin}
+        onLogout={handleLogout}
       />
 
       <main className="flex-1 flex flex-col items-center justify-start py-6 px-3 sm:px-6 relative bg-[radial-gradient(80%_35%_at_50%_0%,rgba(255,90,31,0.16),transparent_70%)]">
@@ -322,7 +391,14 @@ export function App() {
             <div className="animate-spin rounded-full h-11 w-11 border-2 border-[#27272A] border-t-[#FF5A1F]"></div>
           </div>
         ) : mode === 'manage' ? (
-          <ManageView menus={menus} onUpdateMenus={setMenus} />
+          <ManageView
+            menus={menus}
+            onUpdateMenus={setMenus}
+            user={user}
+            onLogin={handleLogin}
+            excludedMasterIds={excludedMasterIds}
+            onUpdateExcludedIds={setExcludedMasterIds}
+          />
         ) : mode === 'history' ? (
           <HistoryView
             menus={menus}
@@ -332,6 +408,10 @@ export function App() {
             onBack={() => setMode(backTargetMode || 'roulette')}
             backLabel={backLabel}
             pendingResult={pendingResult}
+            user={user}
+            onLogin={handleLogin}
+            legacyVisitsCount={legacyVisitsCount}
+            onMigrateLegacyVisits={handleMigrateLegacyVisits}
           />
         ) : mode === 'roulette' ? (
           <RouletteView

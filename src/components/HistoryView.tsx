@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import type { User } from 'firebase/auth';
 import {
   CalendarCheck,
   Plus,
@@ -13,6 +14,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  LogIn,
+  Download,
 } from 'lucide-react';
 import type { MenuItem, VisitRecord, FoodCategory } from '../types';
 import { CATEGORY_LABELS } from '../data/menus';
@@ -34,6 +37,10 @@ interface HistoryViewProps {
   onBack?: () => void;
   backLabel?: string;
   pendingResult?: { menu: MenuItem; source: 'tournament' | 'roulette' } | null;
+  user: User | null;
+  onLogin: () => void;
+  legacyVisitsCount: number;
+  onMigrateLegacyVisits: () => Promise<number>;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
@@ -44,6 +51,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onBack,
   backLabel,
   pendingResult,
+  user,
+  onLogin,
+  legacyVisitsCount,
+  onMigrateLegacyVisits,
 }) => {
   const [inputMode, setInputMode] = useState<'master' | 'custom'>('master');
   const [selectedStoreId, setSelectedStoreId] = useState<string>(menus[0]?.id || '');
@@ -60,6 +71,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     message: string;
   } | null>(null);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
+  const [isMigrating, setIsMigrating] = useState(false);
 
   const categories = (Object.keys(CATEGORY_LABELS) as FoodCategory[]).filter(
     (c) => c !== 'all'
@@ -124,9 +136,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   );
 
   const commitManualVisit = async (record: VisitRecord) => {
+    if (!user) {
+      if (window.confirm('방문 실적을 내 계정에 저장하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+        onLogin();
+      }
+      return;
+    }
     setIsSaving(true);
     try {
-      await saveVisitToFirestore(record);
+      await saveVisitToFirestore(record, user.uid);
       onAddVisit(record);
       setCustomStoreName('');
       setCustomLocation('');
@@ -209,13 +227,19 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   const handleDelete = async (id: string, storeName: string, date: string) => {
     if (window.confirm(`[${date}] '${storeName}' 방문 기록을 삭제하시겠습니까?`)) {
-      await deleteVisitFromFirestore(id);
+      await deleteVisitFromFirestore(id, user?.uid);
       onDeleteVisit(id);
     }
   };
 
   const handleSavePendingResult = async () => {
     if (!pendingResult || pendingSaved || isSaving) return;
+    if (!user) {
+      if (window.confirm('방문 실적을 내 계정에 저장하려면 Google 로그인이 필요합니다.\n지금 로그인하시겠습니까?')) {
+        onLogin();
+      }
+      return;
+    }
     const record = createVisitRecordFromMenu(pendingResult.menu, pendingResult.source);
     const shouldSave = confirmDuplicateBeforeSave(visits, {
       visitDate: record.visitDate,
@@ -225,7 +249,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     if (!shouldSave) return;
 
     setIsSaving(true);
-    await saveVisitToFirestore(record);
+    await saveVisitToFirestore(record, user.uid);
     onAddVisit(record);
     setPendingSaved(true);
     setIsSaving(false);
@@ -257,6 +281,58 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   return (
     <div className="w-full max-w-6xl mx-auto p-3 sm:p-6 space-y-6 animate-fadeIn">
+      {/* Login prompt or Legacy Migration Banner */}
+      {!user ? (
+        <div className="rounded-3xl border border-[#FF5A1F]/40 bg-[#1C1412] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm font-extrabold text-white flex items-center gap-2">
+              <LogIn className="w-4 h-4 text-[#FF7A45]" />
+              Google 로그인 후 나만의 방문 실적을 기록해 보세요!
+            </p>
+            <p className="text-xs text-[#A1A1AA]">
+              로그인하면 동료들과 섞이지 않고 본인만의 점심 방문 이력과 통계를 안전하게 보관할 수 있습니다.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onLogin}
+            className="px-5 py-2.5 original-orange-btn rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>Google 로그인</span>
+          </button>
+        </div>
+      ) : legacyVisitsCount > 0 ? (
+        <div className="rounded-3xl border border-[#10B981]/40 bg-[#071F17] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm font-extrabold text-[#34D399] flex items-center gap-2">
+              <Download className="w-4 h-4" />
+              기존 방문 실적 {legacyVisitsCount}건을 내 계정으로 가져올 수 있습니다!
+            </p>
+            <p className="text-xs text-[#A1A1AA]">
+              로그인 기능 적용 전에 혼자 기록해 두셨던 방문 이력을 현재 로그인한 계정({user.email})으로 안전하게 복사합니다.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isMigrating}
+            onClick={async () => {
+              setIsMigrating(true);
+              try {
+                const count = await onMigrateLegacyVisits();
+                setSaveSuccessMessage(`기존 방문 실적 ${count}건을 내 계정으로 성공적으로 가져왔습니다!`);
+              } finally {
+                setIsMigrating(false);
+              }
+            }}
+            className="px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            <span>{isMigrating ? '가져오는 중...' : '기존 실적 가져오기'}</span>
+          </button>
+        </div>
+      ) : null}
+
       {/* Top Navigation / Quick Action Banner when arriving from Tournament or Roulette */}
       {(onBack || pendingResult) && (
         <div className="flex flex-col gap-3">
