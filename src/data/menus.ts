@@ -145,6 +145,17 @@ export const INITIAL_MENUS: MenuItem[] = [
     temperature: 'hot',
     isGwacheonTori: true,
   },
+  {
+    id: 'store-seoulhyeonbang',
+    name: '서울현방 - 한우 된장찌개 & 정육식당',
+    category: 'korean',
+    emoji: '🥩',
+    location: '갈현동 과천대로7나길 37',
+    tagline: '숙성 한우·한돈과 진한 한우 된장찌개·김치찌개·냉면 점심 한상',
+    image: 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Doenjang_jjigae.jpg',
+    temperature: 'hot',
+    isGwacheonTori: true,
+  },
 
   // 🥟 2. 중식 (단독 선정)
   {
