@@ -8,14 +8,16 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import type { MenuItem } from '../types';
-import { INITIAL_MENUS } from '../data/menus';
+import { INITIAL_MENUS, EXTRA_CATALOG_MENUS } from '../data/menus';
 
 export interface UserPreferences {
   excludedMasterIds: string[];
+  includedCatalogIds: string[];
   migratedLegacyVisits?: boolean;
 }
 
-const masterIdsSet = new Set(INITIAL_MENUS.map((m) => m.id));
+const initialIdsSet = new Set(INITIAL_MENUS.map((m) => m.id));
+const extraCatalogIdsSet = new Set(EXTRA_CATALOG_MENUS.map((m) => m.id));
 
 export const getUserPreferences = async (uid: string): Promise<UserPreferences> => {
   try {
@@ -24,13 +26,14 @@ export const getUserPreferences = async (uid: string): Promise<UserPreferences> 
       const data = snap.data() as Partial<UserPreferences>;
       return {
         excludedMasterIds: Array.isArray(data.excludedMasterIds) ? data.excludedMasterIds : [],
+        includedCatalogIds: Array.isArray(data.includedCatalogIds) ? data.includedCatalogIds : [],
         migratedLegacyVisits: Boolean(data.migratedLegacyVisits),
       };
     }
   } catch (error) {
     console.error('Error fetching user preferences:', error);
   }
-  return { excludedMasterIds: [], migratedLegacyVisits: false };
+  return { excludedMasterIds: [], includedCatalogIds: [], migratedLegacyVisits: false };
 };
 
 export const saveUserPreferences = async (
@@ -46,9 +49,13 @@ export const saveUserPreferences = async (
 
 export const getUserMenus = async (
   uid?: string
-): Promise<{ menus: MenuItem[]; excludedMasterIds: string[] }> => {
+): Promise<{
+  menus: MenuItem[];
+  excludedMasterIds: string[];
+  includedCatalogIds: string[];
+}> => {
   if (!uid) {
-    return { menus: INITIAL_MENUS, excludedMasterIds: [] };
+    return { menus: INITIAL_MENUS, excludedMasterIds: [], includedCatalogIds: [] };
   }
 
   try {
@@ -58,29 +65,35 @@ export const getUserMenus = async (
     ]);
 
     const excludedSet = new Set(prefs.excludedMasterIds);
+    const includedCatalogSet = new Set(prefs.includedCatalogIds);
     const userOverrideMap = new Map<string, MenuItem>();
     const customMenus: MenuItem[] = [];
 
     userMenusSnap.docs.forEach((d) => {
       const item = d.data() as MenuItem;
-      if (masterIdsSet.has(item.id)) {
+      if (initialIdsSet.has(item.id) || extraCatalogIdsSet.has(item.id)) {
         userOverrideMap.set(item.id, item);
       } else {
         customMenus.push(item);
       }
     });
 
-    const activeMasterMenus = INITIAL_MENUS.filter((m) => !excludedSet.has(m.id)).map(
+    const activeInitialMenus = INITIAL_MENUS.filter((m) => !excludedSet.has(m.id)).map(
       (m) => userOverrideMap.get(m.id) || m
     );
 
+    const activeCatalogMenus = EXTRA_CATALOG_MENUS.filter((m) =>
+      includedCatalogSet.has(m.id)
+    ).map((m) => userOverrideMap.get(m.id) || m);
+
     return {
-      menus: [...activeMasterMenus, ...customMenus],
+      menus: [...activeInitialMenus, ...activeCatalogMenus, ...customMenus],
       excludedMasterIds: prefs.excludedMasterIds,
+      includedCatalogIds: prefs.includedCatalogIds,
     };
   } catch (error) {
     console.error('Error fetching user menus:', error);
-    return { menus: INITIAL_MENUS, excludedMasterIds: [] };
+    return { menus: INITIAL_MENUS, excludedMasterIds: [], includedCatalogIds: [] };
   }
 };
 
@@ -99,14 +112,23 @@ export const saveMenuToFirestore = async (menu: MenuItem, uid?: string): Promise
 export const deleteMenuFromFirestore = async (
   id: string,
   uid?: string,
-  currentExcluded: string[] = []
-): Promise<string[]> => {
-  if (!uid) return currentExcluded;
+  currentExcluded: string[] = [],
+  currentIncludedCatalog: string[] = []
+): Promise<{ excludedMasterIds: string[]; includedCatalogIds: string[] }> => {
+  if (!uid) {
+    return { excludedMasterIds: currentExcluded, includedCatalogIds: currentIncludedCatalog };
+  }
 
-  if (masterIdsSet.has(id)) {
+  if (extraCatalogIdsSet.has(id)) {
+    const nextIncluded = currentIncludedCatalog.filter((cid) => cid !== id);
+    await saveUserPreferences(uid, { includedCatalogIds: nextIncluded });
+    return { excludedMasterIds: currentExcluded, includedCatalogIds: nextIncluded };
+  }
+
+  if (initialIdsSet.has(id)) {
     const nextExcluded = Array.from(new Set([...currentExcluded, id]));
     await saveUserPreferences(uid, { excludedMasterIds: nextExcluded });
-    return nextExcluded;
+    return { excludedMasterIds: nextExcluded, includedCatalogIds: currentIncludedCatalog };
   }
 
   try {
@@ -114,27 +136,40 @@ export const deleteMenuFromFirestore = async (
   } catch (error) {
     console.error('Error deleting user custom menu:', error);
   }
-  return currentExcluded;
+  return { excludedMasterIds: currentExcluded, includedCatalogIds: currentIncludedCatalog };
 };
 
 export const toggleMasterMenuForUser = async (
   uid: string,
   masterId: string,
   include: boolean,
-  currentExcluded: string[]
-): Promise<string[]> => {
+  currentExcluded: string[],
+  currentIncludedCatalog: string[]
+): Promise<{ excludedMasterIds: string[]; includedCatalogIds: string[] }> => {
+  if (extraCatalogIdsSet.has(masterId)) {
+    const nextIncluded = include
+      ? Array.from(new Set([...currentIncludedCatalog, masterId]))
+      : currentIncludedCatalog.filter((id) => id !== masterId);
+    await saveUserPreferences(uid, { includedCatalogIds: nextIncluded });
+    return { excludedMasterIds: currentExcluded, includedCatalogIds: nextIncluded };
+  }
+
   const nextExcluded = include
     ? currentExcluded.filter((id) => id !== masterId)
     : Array.from(new Set([...currentExcluded, masterId]));
   await saveUserPreferences(uid, { excludedMasterIds: nextExcluded });
-  return nextExcluded;
+  return { excludedMasterIds: nextExcluded, includedCatalogIds: currentIncludedCatalog };
 };
 
 export const setAllMasterMenusForUser = async (
   uid: string,
   includeAll: boolean
-): Promise<string[]> => {
+): Promise<{ excludedMasterIds: string[]; includedCatalogIds: string[] }> => {
   const nextExcluded = includeAll ? [] : INITIAL_MENUS.map((m) => m.id);
-  await saveUserPreferences(uid, { excludedMasterIds: nextExcluded });
-  return nextExcluded;
+  const nextIncluded = includeAll ? EXTRA_CATALOG_MENUS.map((m) => m.id) : [];
+  await saveUserPreferences(uid, {
+    excludedMasterIds: nextExcluded,
+    includedCatalogIds: nextIncluded,
+  });
+  return { excludedMasterIds: nextExcluded, includedCatalogIds: nextIncluded };
 };

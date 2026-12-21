@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import type { User } from 'firebase/auth';
 import { Pencil, Trash2, Plus, X, Save, CreditCard, ExternalLink, Search, ArrowUpDown, RotateCcw, Check, ListChecks, LogIn } from 'lucide-react';
 import type { MenuItem, FoodCategory } from '../types';
-import { CATEGORY_LABELS, INITIAL_MENUS } from '../data/menus';
+import { CATEGORY_LABELS, INITIAL_MENUS, EXTRA_CATALOG_MENUS, ALL_MASTER_MENUS } from '../data/menus';
 import {
   saveMenuToFirestore,
   deleteMenuFromFirestore,
@@ -21,6 +21,8 @@ interface ManageViewProps {
   onLogin: () => void;
   excludedMasterIds: string[];
   onUpdateExcludedIds: (ids: string[]) => void;
+  includedCatalogIds: string[];
+  onUpdateIncludedIds: (ids: string[]) => void;
 }
 
 export const ManageView: React.FC<ManageViewProps> = ({
@@ -30,6 +32,8 @@ export const ManageView: React.FC<ManageViewProps> = ({
   onLogin,
   excludedMasterIds,
   onUpdateExcludedIds,
+  includedCatalogIds,
+  onUpdateIncludedIds,
 }) => {
   const [viewTab, setViewTab] = useState<'my' | 'master'>('my');
   const [masterSearch, setMasterSearch] = useState('');
@@ -178,22 +182,35 @@ export const ManageView: React.FC<ManageViewProps> = ({
       }
       return;
     }
-    const isMaster = INITIAL_MENUS.some((m) => m.id === id);
+    const isMaster = ALL_MASTER_MENUS.some((m) => m.id === id);
     const confirmMsg = isMaster
-      ? '내 식당 목록에서 이 매장을 제외하시겠습니까?\n(언제든 [마스터 목록에서 선택] 탭에서 다시 추가할 수 있으며, 과거 방문 기록도 보존됩니다.)'
+      ? '내 식당 목록에서 이 매장을 제외하시겠습니까?\n(언제든 [마스터 목록에서 내 식당 선택] 탭에서 다시 추가할 수 있으며, 과거 방문 기록도 보존됩니다.)'
       : '직접 추가한 이 식당을 내 목록에서 삭제하시겠습니까?\n(삭제하더라도 과거 방문 기록 및 실적은 별도로 보존됩니다.)';
     if (window.confirm(confirmMsg)) {
-      const nextExcluded = await deleteMenuFromFirestore(id, user.uid, excludedMasterIds);
+      const { excludedMasterIds: nextExcluded, includedCatalogIds: nextIncluded } =
+        await deleteMenuFromFirestore(id, user.uid, excludedMasterIds, includedCatalogIds);
       onUpdateExcludedIds(nextExcluded);
+      onUpdateIncludedIds(nextIncluded);
       onUpdateMenus(menus.filter(m => m.id !== id));
     }
   };
 
   const excludedSet = useMemo(() => new Set(excludedMasterIds), [excludedMasterIds]);
+  const includedCatalogSet = useMemo(() => new Set(includedCatalogIds), [includedCatalogIds]);
+  const extraCatalogIdSet = useMemo(
+    () => new Set(EXTRA_CATALOG_MENUS.map((m) => m.id)),
+    []
+  );
+
+  const isMasterItemIncluded = (id: string) =>
+    extraCatalogIdSet.has(id) ? includedCatalogSet.has(id) : !excludedSet.has(id);
+
+  const selectedMasterCount =
+    INITIAL_MENUS.length - excludedMasterIds.length + includedCatalogIds.length;
 
   const filteredMasterCatalog = useMemo(() => {
     const q = masterSearch.trim().toLowerCase();
-    return INITIAL_MENUS.filter((m) => {
+    return ALL_MASTER_MENUS.filter((m) => {
       if (!q) return true;
       return (
         m.name.toLowerCase().includes(q) ||
@@ -210,14 +227,17 @@ export const ManageView: React.FC<ManageViewProps> = ({
       }
       return;
     }
-    const currentlyIncluded = !excludedSet.has(masterItem.id);
-    const nextExcluded = await toggleMasterMenuForUser(
-      user.uid,
-      masterItem.id,
-      !currentlyIncluded,
-      excludedMasterIds
-    );
+    const currentlyIncluded = isMasterItemIncluded(masterItem.id);
+    const { excludedMasterIds: nextExcluded, includedCatalogIds: nextIncluded } =
+      await toggleMasterMenuForUser(
+        user.uid,
+        masterItem.id,
+        !currentlyIncluded,
+        excludedMasterIds,
+        includedCatalogIds
+      );
     onUpdateExcludedIds(nextExcluded);
+    onUpdateIncludedIds(nextIncluded);
     const { menus: refreshed } = await getUserMenus(user.uid);
     onUpdateMenus(refreshed);
   };
@@ -229,8 +249,10 @@ export const ManageView: React.FC<ManageViewProps> = ({
       }
       return;
     }
-    const nextExcluded = await setAllMasterMenusForUser(user.uid, includeAll);
+    const { excludedMasterIds: nextExcluded, includedCatalogIds: nextIncluded } =
+      await setAllMasterMenusForUser(user.uid, includeAll);
     onUpdateExcludedIds(nextExcluded);
+    onUpdateIncludedIds(nextIncluded);
     const { menus: refreshed } = await getUserMenus(user.uid);
     onUpdateMenus(refreshed);
   };
@@ -278,7 +300,7 @@ export const ManageView: React.FC<ManageViewProps> = ({
           }`}
         >
           <ListChecks className="w-4 h-4" />
-          <span>마스터 목록에서 내 식당 선택 ({INITIAL_MENUS.length - excludedMasterIds.length}/{INITIAL_MENUS.length})</span>
+          <span>마스터 목록에서 내 식당 선택 ({selectedMasterCount}/{ALL_MASTER_MENUS.length})</span>
         </button>
       </div>
 
@@ -324,7 +346,8 @@ export const ManageView: React.FC<ManageViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[60vh] overflow-y-auto pr-1">
             {filteredMasterCatalog.map((item) => {
-              const isIncluded = !excludedSet.has(item.id);
+              const isIncluded = isMasterItemIncluded(item.id);
+              const isExtraCatalog = extraCatalogIdSet.has(item.id);
               return (
                 <button
                   key={item.id}
@@ -340,6 +363,11 @@ export const ManageView: React.FC<ManageViewProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-base">{item.emoji}</span>
                       <span className="text-sm font-extrabold text-[#FAFAFA] truncate">{item.name}</span>
+                      {isExtraCatalog && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#27272A] text-[10px] font-bold text-[#FF9F1C]">
+                          주변 추천
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-[#A1A1AA] mt-1 truncate">
                       {item.location || CATEGORY_LABELS[item.category]?.label}

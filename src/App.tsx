@@ -33,6 +33,7 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [menus, setMenus] = useState<MenuItem[]>(INITIAL_MENUS);
   const [excludedMasterIds, setExcludedMasterIds] = useState<string[]>([]);
+  const [includedCatalogIds, setIncludedCatalogIds] = useState<string[]>([]);
   const [visits, setVisits] = useState<VisitRecord[]>([]);
   const [legacyVisitsCount, setLegacyVisitsCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -61,6 +62,7 @@ export function App() {
       if (!active) return;
       setMenus(menuResult.menus);
       setExcludedMasterIds(menuResult.excludedMasterIds);
+      setIncludedCatalogIds(menuResult.includedCatalogIds);
       setVisits(fetchedVisits);
       setLegacyVisitsCount(legacyCount);
       setIsLoading(false);
@@ -427,6 +429,8 @@ export function App() {
             onLogin={handleLogin}
             excludedMasterIds={excludedMasterIds}
             onUpdateExcludedIds={setExcludedMasterIds}
+            includedCatalogIds={includedCatalogIds}
+            onUpdateIncludedIds={setIncludedCatalogIds}
           />
         ) : mode === 'history' ? (
           <HistoryView
