@@ -8,9 +8,9 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 2. 기존 루트 방문 이력 컬렉션 (visits) - 로그인 후 마이그레이션 읽기 허용
+    // 2. 기존 루트 방문 이력 컬렉션 (visits) - 마이그레이션 완료 후 외부 읽기 차단
     match /visits/{visitId} {
-      allow read: if request.auth != null;
+      allow read: if false;
       allow write: if false;
     }
 
