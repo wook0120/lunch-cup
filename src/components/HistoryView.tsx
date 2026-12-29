@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CalendarCheck,
@@ -16,6 +16,7 @@ import {
   Check,
   LogIn,
   Download,
+  Upload,
 } from 'lucide-react';
 import type { MenuItem, VisitRecord, FoodCategory } from '../types';
 import { CATEGORY_LABELS } from '../data/menus';
@@ -28,6 +29,11 @@ import {
   confirmDuplicateBeforeSave,
   isSameStore,
 } from '../services/visitService';
+import {
+  exportUserAccountData,
+  importUserAccountData,
+  parseAccountBackupJson,
+} from '../services/accountBackupService';
 
 interface HistoryViewProps {
   menus: MenuItem[];
@@ -41,6 +47,7 @@ interface HistoryViewProps {
   onLogin: () => void;
   legacyVisitsCount: number;
   onMigrateLegacyVisits: () => Promise<number>;
+  onDataImported?: () => void;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
@@ -55,6 +62,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onLogin,
   legacyVisitsCount,
   onMigrateLegacyVisits,
+  onDataImported,
 }) => {
   const [inputMode, setInputMode] = useState<'master' | 'custom'>('master');
   const [selectedStoreId, setSelectedStoreId] = useState<string>(menus[0]?.id || '');
@@ -72,6 +80,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   } | null>(null);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
   const [isMigrating, setIsMigrating] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const categories = (Object.keys(CATEGORY_LABELS) as FoodCategory[]).filter(
     (c) => c !== 'all'
@@ -255,6 +266,62 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     setIsSaving(false);
   };
 
+  const handleExportAccountData = async () => {
+    if (!user || isExporting) return;
+    setIsExporting(true);
+    try {
+      const payload = await exportUserAccountData(user.uid, user.email);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const emailPrefix = (user.email || user.uid).split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_');
+      const filename = `lunch-cup-backup-${emailPrefix}-${getTodayDateString()}.json`;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setSaveSuccessMessage(
+        `백업 완료: 방문 기록 ${payload.visits.length}건, 개인 식당 ${payload.menus.length}건 (${filename})`
+      );
+    } catch (error) {
+      console.error('Account export failed:', error);
+      alert('데이터 내보내기 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleImportAccountFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user || isImporting) return;
+
+    try {
+      const rawText = await file.text();
+      const payload = parseAccountBackupJson(rawText);
+      const sourceLabel = payload.sourceEmail ? `${payload.sourceEmail} 백업 파일` : '백업 파일';
+      const confirmed = window.confirm(
+        `[${sourceLabel}]\n방문 기록 ${payload.visits.length}건, 개인 식당 ${payload.menus.length}건을\n현재 로그인된 계정(${user.email || user.uid})으로 가져오시겠습니까?\n\n(기존 데이터는 유지되며 동일한 ID만 병합됩니다.)`
+      );
+      if (!confirmed) return;
+
+      setIsImporting(true);
+      const result = await importUserAccountData(user.uid, payload);
+      setSaveSuccessMessage(
+        `이관 완료: 방문 기록 ${result.visitsImported}건, 개인 식당 ${result.menusImported}건을 ${user.email || '현재 계정'}으로 가져왔습니다!`
+      );
+      onDataImported?.();
+    } catch (error) {
+      console.error('Account import failed:', error);
+      const message = error instanceof Error ? error.message : '알 수 없는 오류가 발생했습니다.';
+      alert(`데이터 가져오기 실패: ${message}`);
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
   const getSourceBadge = (source: VisitRecord['source']) => {
     switch (source) {
       case 'tournament':
@@ -335,6 +402,48 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </button>
         </div>
       ) : null}
+
+      {/* Account Data Backup / Migration Card */}
+      {user && (
+        <div className="rounded-3xl border border-[#27272A] bg-[#141417] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm font-extrabold text-white flex items-center gap-2">
+              <Download className="w-4 h-4 text-[#FF7A45]" />
+              계정 데이터 백업 · 이관 (JSON)
+            </p>
+            <p className="text-xs text-[#A1A1AA]">
+              현재 계정(<span className="text-[#E4E4E7] font-semibold">{user.email || user.uid}</span>)의 방문 기록·개인 식당·설정을 JSON으로 백업하거나 다른 계정 백업 파일을 가져올 수 있습니다.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isExporting || isImporting}
+              onClick={handleExportAccountData}
+              className="px-4 py-2 rounded-xl bg-[#27272A] hover:bg-[#3F3F46] disabled:opacity-50 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Download className="w-4 h-4 text-[#FF7A45]" />
+              <span>{isExporting ? '내보내는 중...' : 'JSON 내보내기'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExporting || isImporting}
+              onClick={() => importFileInputRef.current?.click()}
+              className="px-4 py-2 rounded-xl bg-[#FF5A1F]/15 hover:bg-[#FF5A1F]/25 border border-[#FF5A1F]/40 disabled:opacity-50 text-[#FF7A45] font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+              <span>{isImporting ? '가져오는 중...' : 'JSON 가져오기'}</span>
+            </button>
+            <input
+              ref={importFileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportAccountFile}
+              className="hidden"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Top Navigation / Quick Action Banner when arriving from Tournament or Roulette */}
       {(onBack || pendingResult) && (

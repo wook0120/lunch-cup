@@ -36,6 +36,7 @@ export function App() {
   const [includedCatalogIds, setIncludedCatalogIds] = useState<string[]>([]);
   const [visits, setVisits] = useState<VisitRecord[]>([]);
   const [legacyVisitsCount, setLegacyVisitsCount] = useState(0);
+  const [dataRefreshTick, setDataRefreshTick] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -71,7 +72,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [authReady, user?.uid]);
+  }, [authReady, user?.uid, dataRefreshTick]);
 
   const handleLogin = useCallback(async () => {
     try {
@@ -445,6 +446,7 @@ export function App() {
             onLogin={handleLogin}
             legacyVisitsCount={legacyVisitsCount}
             onMigrateLegacyVisits={handleMigrateLegacyVisits}
+            onDataImported={() => setDataRefreshTick((prev) => prev + 1)}
           />
         ) : mode === 'roulette' ? (
           <RouletteView
